@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,8 @@ type Data struct {
 	Rate float64 `json:"rate,omitempty"`
 	// KeepAwakeOff turns off holding the screen on while a video plays.
 	KeepAwakeOff bool `json:"keepAwakeOff,omitempty"`
+	// RecentSearches are the phone's last queries, newest first.
+	RecentSearches []string `json:"recentSearches,omitempty"`
 	// AVOffsetMs moves the picture against the sound, in milliseconds: a
 	// positive value shows the picture earlier, which a sound that runs ahead
 	// of it wants. It belongs to the machine's output, not to a video, so one
@@ -343,6 +346,43 @@ func (s *Store) KeepAwakeOff() bool {
 func (s *Store) SetKeepAwakeOff(v bool) {
 	s.mu.Lock()
 	s.data.KeepAwakeOff = v
+	s.mu.Unlock()
+	s.Save()
+}
+
+// RecentSearches is the phone's search history, newest first.
+func (s *Store) RecentSearches() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.data.RecentSearches))
+	copy(out, s.data.RecentSearches)
+	return out
+}
+
+// AddRecentSearch keeps q at the front, once, for the last few queries.
+func (s *Store) AddRecentSearch(q string) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return
+	}
+	s.mu.Lock()
+	out := []string{q}
+	for _, old := range s.data.RecentSearches {
+		if old != q {
+			out = append(out, old)
+		}
+	}
+	if len(out) > 6 {
+		out = out[:6]
+	}
+	s.data.RecentSearches = out
+	s.mu.Unlock()
+	s.Save()
+}
+
+func (s *Store) ClearRecentSearches() {
+	s.mu.Lock()
+	s.data.RecentSearches = nil
 	s.mu.Unlock()
 	s.Save()
 }

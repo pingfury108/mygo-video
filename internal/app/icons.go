@@ -46,4 +46,5 @@ var (
 	iconUser     = strokeIcon(`<circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.6-3.5 3.4-5.6 7.2-5.6s6.6 2.1 7.2 5.6"/>`)
 	iconPlus     = strokeIcon(`<path d="M12 5v14M5 12h14"/>`)
 	iconImport   = strokeIcon(`<path d="M12 4v10m0 0 4-4m-4 4-4-4"/><path d="M5 17.5V20h14v-2.5"/>`)
+	iconInfo     = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.6" r=".9" fill="currentColor" stroke="none"/>`)
 )

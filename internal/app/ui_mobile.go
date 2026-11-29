@@ -1,9 +1,11 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -13,7 +15,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"mygo-video/internal/local"
 	"mygo-video/internal/media"
+	"mygo-video/internal/webdav"
 )
 
 // The phone's shell: four tabs, a detail page, and a player over all of it.
@@ -42,6 +46,7 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobileTabBar(c)
 			}
 		})
+		a.mobileMorePicker(c)
 	})
 	a.mobileSheet(c)
 	a.mobileToast(c)
@@ -80,12 +85,14 @@ func (a *app) mobileSwitchTab(i int) {
 }
 
 func (a *app) mobileCanBack() bool {
-	return a.mobileWebdavSheet || a.mobileEpisodes || a.route == pagePlayer ||
+	return a.mobileMoreSheet || a.mobileWebdavSheet || a.mobileEpisodes || a.route == pagePlayer ||
 		a.route == pageDetail || a.route != a.mobileTabPage() || a.mobileTab != 0
 }
 
 func (a *app) mobileBack() {
 	switch {
+	case a.mobileMoreSheet:
+		a.mobileMoreSheet = false
 	case a.mobileEpisodes:
 		a.mobileEpisodes = false
 	case a.mobileWebdavSheet:
@@ -239,7 +246,7 @@ func (a *app) mobileHomePage(c *ui.Context) ui.Element {
 			ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
 				ui.Text(c, "MYGO VIDEO").FontSize(9.5).FontWeight(700).
 					TextColor(p.faint).LetterSpacing(0.8)
-				ui.Text(c, "接着看点什么").FontSize(12).TextColor(p.muted)
+				ui.Text(c, mobileGreeting()+"，接着看点什么").FontSize(12).TextColor(p.muted)
 			})
 			iconButton(c, iconSearch, 17, "搜索", func() {
 				a.focusSearch = true
@@ -281,9 +288,11 @@ func (a *app) mobileContinueHero(c *ui.Context, it media.Item) {
 	p := colors()
 	prog, _ := a.store.Progress(it.ID)
 	ui.Box(c).Height(208).Radius(18).Clip().Background(p.panel).Children(func() {
-		ui.Box(c).Fill().Children(func() { a.thumbArt(c, it, 70) }).
+		ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
+			Children(func() { a.thumbArt(c, it, 70) }).
 			OnClick(func() { a.openDetail(it) })
-		ui.Box(c).Fill().Gradient(ui.Transparent, ui.RGBA(7, 8, 10, 0.95), 180)
+		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(170).
+			Gradient(ui.Transparent, ui.RGBA(7, 8, 10, 0.95), 180)
 		ui.Column(c).Absolute().Left(16).Right(16).Bottom(14).Gap(5).Children(func() {
 			ui.Text(c, "继续观看 · "+media.HumanDuration(prog.Position)).
 				FontSize(9.5).FontWeight(700).TextColor(p.accent)
@@ -292,19 +301,42 @@ func (a *app) mobileContinueHero(c *ui.Context, it media.Item) {
 			progressLine(c, float32(prog.Fraction()))
 			ui.Row(c).Gap(8).Padding(3, 0, 0, 0).Children(func() {
 				primaryButton(c, "继续播放", iconPlay, func() { a.play(it, false) })
-				ghostButton(c, "详情", nil, func() { a.openDetail(it) })
+				ghostButton(c, "从头开始", iconRefresh, func() { a.play(it, true) })
 			})
 		})
 	})
 }
 
+func mobileGreeting() string {
+	switch h := time.Now().Hour(); {
+	case h < 5:
+		return "夜深了"
+	case h < 11:
+		return "早上好"
+	case h < 13:
+		return "中午好"
+	case h < 18:
+		return "下午好"
+	default:
+		return "晚上好"
+	}
+}
+
 func (a *app) mobileWebdavCard(c *ui.Context) {
 	p := colors()
 	cfg := a.store.WebDAV()
+	configured := strings.TrimSpace(cfg.URL) != ""
 	card := ui.ButtonBase(c).FillWidth().Padding(12, 13).Radius(14).
 		Background(p.panel).Border(1, p.hairline).Gap(11).AlignItems(ui.Center).
 		Label("WebDAV")
-	card.OnClick(func() { a.mobileWebdavSheet = true })
+	card.OnClick(func() {
+		if !configured {
+			a.mobileWebdavSheet = true
+			return
+		}
+		a.switchSource(sourceWebDAV)
+		a.mobileSwitchTab(1)
+	})
 	card.Children(func() {
 		ui.Box(c).Size(36, 36).Radius(10).Background(ui.RGBA(231, 162, 94, 0.13)).Center().Children(func() {
 			ui.Icon(c, iconFolder).Size(17, 17).TextColor(p.accent)
@@ -312,8 +344,8 @@ func (a *app) mobileWebdavCard(c *ui.Context) {
 		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 			title := "配置 WebDAV"
 			sub := "连接局域网或远程的影片目录"
-			if strings.TrimSpace(cfg.URL) != "" {
-				title = "WebDAV"
+			if configured {
+				title = "WebDAV 目录"
 				sub = cfg.URL
 				if a.webdavBusy {
 					sub = "正在连接…"
@@ -386,7 +418,7 @@ func (a *app) mobileLocalLibrary(c *ui.Context) ui.Element {
 	}
 	root.Children(func() {
 		ui.Row(c).Padding(0, 18, 10, 18).Gap(6).Children(func() {
-			for i, label := range []string{"全部", "继续观看", "已看完"} {
+			for i, label := range []string{fmt.Sprintf("全部 %d", len(items)), "最近添加", "继续观看", "已看完"} {
 				on := a.mobileFilter == i
 				b := ui.ButtonBase(c).Height(28).PaddingX(11).Radius(9).Label(label).FocusRing(false)
 				if on {
@@ -397,6 +429,15 @@ func (a *app) mobileLocalLibrary(c *ui.Context) ui.Element {
 				b.OnClick(func() { a.mobileFilter = i })
 				b.Children(func() { ui.Text(c, label).FontSize(10.5) })
 			}
+		})
+		ui.Row(c).Padding(0, 18, 10, 18).Children(func() {
+			ui.Row(c).FillWidth().Padding(11, 12).Radius(12).Gap(8).AlignItems(ui.Center).
+				Background(ui.RGBA(231, 162, 94, 0.08)).
+				Border(1, ui.RGBA(231, 162, 94, 0.16)).Children(func() {
+				ui.Icon(c, iconInfo).Size(16, 16).TextColor(p.accent)
+				ui.Text(c, "本地视频已导入应用私有目录，卸载前不会丢失；不申请全盘存储权限。").
+					FontSize(9.5).TextColor(p.muted).Grow(1)
+			})
 		})
 		ui.Scroll(c).Grow(1).TrackScroll(&a.mobileScrolls[1]).Children(func() {
 			ui.Column(c).Padding(2, 18, 28, 18).Children(func() {
@@ -411,15 +452,20 @@ func (a *app) mobileFilterItems(items []media.Item) []media.Item {
 	if a.mobileFilter == 0 {
 		return items
 	}
+	if a.mobileFilter == 1 {
+		out := append([]media.Item(nil), items...)
+		sort.Slice(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
+		return out
+	}
 	var out []media.Item
 	for _, it := range items {
 		prog, ok := a.store.Progress(it.ID)
 		switch a.mobileFilter {
-		case 1:
+		case 2:
 			if ok && prog.Started() {
 				out = append(out, it)
 			}
-		case 2:
+		case 3:
 			if ok && prog.Done {
 				out = append(out, it)
 			}
@@ -596,6 +642,16 @@ func (a *app) mobileSearchPage(c *ui.Context) ui.Element {
 				a.focusSearch = false
 				a.searchBox.Focus(c)
 			}
+			if strings.TrimSpace(a.query) != "" {
+				b := ui.ButtonBase(c).Height(28).PaddingX(8).Radius(7).Label("清除").FocusRing(false)
+				b.Background(ui.RGBA(255, 255, 255, 0.07)).TextColor(p.faint)
+				b.OnClick(func() {
+					a.query = ""
+					a.focusSearch = true
+					a.invalidate()
+				})
+				b.Children(func() { ui.Text(c, "清除").FontSize(9.5) })
+			}
 		})
 		ui.Row(c).Padding(0, 18, 12, 18).Gap(6).Children(func() {
 			for i, label := range []string{"全部来源", "本地", "WebDAV"} {
@@ -609,10 +665,65 @@ func (a *app) mobileSearchPage(c *ui.Context) ui.Element {
 				b.OnClick(func() { a.mobileSearchSource = i })
 				b.Children(func() { ui.Text(c, label).FontSize(10.5) })
 			}
+			on := a.mobileSearchRecent
+			b := ui.ButtonBase(c).Height(28).PaddingX(10).Radius(8).Label("最近搜索").FocusRing(false)
+			if on {
+				b.Background(ui.RGBA(231, 162, 94, 0.15)).TextColor(p.accent)
+			} else {
+				b.Background(ui.RGBA(255, 255, 255, 0.05)).TextColor(p.muted)
+			}
+			b.OnClick(func() {
+				a.mobileSearchRecent = !a.mobileSearchRecent
+				a.invalidate()
+			})
+			b.Children(func() { ui.Text(c, "最近搜索").FontSize(10.5) })
 		})
+		if a.mobileSearchRecent {
+			root.Children(func() { a.mobileSearchHistory(c) })
+		}
 		a.mobileSearchBody(c).Grow(1)
 	})
 	return root
+}
+
+func (a *app) mobileSearchHistory(c *ui.Context) {
+	p := colors()
+	var recent []string
+	if a.store != nil {
+		recent = a.store.RecentSearches()
+	}
+	ui.Column(c).FillWidth().Padding(0, 18, 10, 18).Gap(7).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, "最近搜索").FontSize(11).FontWeight(600).TextColor(p.muted)
+			ui.Box(c).Grow(1)
+			if len(recent) > 0 {
+				b := ui.ButtonBase(c).Height(24).PaddingX(8).Radius(7).Label("清除").FocusRing(false)
+				b.OnClick(func() {
+					a.store.ClearRecentSearches()
+					a.invalidate()
+				})
+				b.Children(func() { ui.Text(c, "清除").FontSize(9.5).TextColor(p.faint) })
+			}
+		})
+		if len(recent) == 0 {
+			ui.Text(c, "搜索后打开过的影片会出现在这里").FontSize(9.5).TextColor(p.faint)
+			return
+		}
+		ui.Row(c).Gap(6).Wrap().Children(func() {
+			for _, q := range recent {
+				q := q
+				b := ui.ButtonBase(c).Height(28).PaddingX(10).Radius(8).Label(q).FocusRing(false)
+				b.Background(ui.RGBA(255, 255, 255, 0.05)).TextColor(p.muted)
+				b.OnClick(func() {
+					a.query = q
+					a.mobileSearchRecent = false
+					a.focusSearch = true
+					a.invalidate()
+				})
+				b.Children(func() { ui.Text(c, q).FontSize(10.5).SingleLine() })
+			}
+		})
+	})
 }
 
 func (a *app) mobileSearchBody(c *ui.Context) ui.Element {
@@ -621,10 +732,20 @@ func (a *app) mobileSearchBody(c *ui.Context) ui.Element {
 		return a.mobileEmpty(c, "搜点什么", "输入文件名、剧名或集数，比如「雾港」或「S02E05」。", nil)
 	}
 	results := a.mobileSearchResults()
+	localCount, webdavCount := 0, 0
+	for _, it := range results {
+		if it.Source == "webdav" {
+			webdavCount++
+		} else {
+			localCount++
+		}
+	}
 	root := ui.Column(c).Fill()
 	root.Children(func() {
 		ui.Row(c).Padding(0, 18, 10, 18).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, fmt.Sprintf("找到 %d 个", len(results))).FontSize(12).FontWeight(600)
+			ui.Text(c, fmt.Sprintf("本地 %d · WebDAV %d", localCount, webdavCount)).
+				FontSize(10).TextColor(p.faint)
 			if a.webdavScanning {
 				ui.Text(c, fmt.Sprintf("WebDAV 扫描中 %d", a.webdavFound)).FontSize(10).TextColor(p.faint)
 			}
@@ -642,6 +763,10 @@ func (a *app) mobileSearchBody(c *ui.Context) ui.Element {
 		ui.Scroll(c).Grow(1).TrackScroll(&a.mobileScrolls[2]).Children(func() {
 			ui.Column(c).Padding(2, 18, 28, 18).Children(func() {
 				a.mobileGrid(c, results)
+				ui.Column(c).FillWidth().PaddingY(22).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "没有更多了").FontSize(10.5).TextColor(p.faint)
+					ui.Text(c, "搜索只覆盖本地视频与当前 WebDAV 来源").FontSize(9.5).TextColor(p.faint)
+				})
 			})
 		})
 	})
@@ -697,6 +822,10 @@ func (a *app) mobileDetailPage(c *ui.Context) ui.Element {
 			iconButton(c, iconBack, 17, "返回", a.mobileBack)
 			ui.Text(c, "详情").FontSize(14).FontWeight(600)
 			ui.Box(c).Grow(1)
+			iconButton(c, iconMore, 17, "更多", func() {
+				a.mobileMoreSheet = true
+				a.invalidate()
+			})
 		})
 		ui.Scroll(c).Grow(1).TrackScroll(&a.mobilePlayerScroll).Children(func() {
 			ui.Column(c).Padding(0, 18, 30, 18).Gap(18).Children(func() {
@@ -711,6 +840,14 @@ func (a *app) mobileDetailPage(c *ui.Context) ui.Element {
 						ui.Text(c, a.mobileLine(it)).FontSize(10.5).TextColor(p.muted).SingleLine()
 					})
 				})
+				if tags := mobileDetailTags(it); len(tags) > 0 {
+					ui.Row(c).Gap(6).Wrap().Children(func() {
+						for _, tag := range tags {
+							ui.Text(c, tag).FontSize(9.5).TextColor(p.muted).
+								Padding(3, 7).Radius(5).Background(ui.RGBA(255, 255, 255, 0.08))
+						}
+					})
+				}
 				ui.Row(c).Gap(8).Children(func() {
 					label := "播放"
 					if hasProg && prog.Started() {
@@ -746,6 +883,12 @@ func (a *app) mobileDetailPage(c *ui.Context) ui.Element {
 							}
 						})
 						progressLine(c, float32(prog.Fraction()))
+					})
+				}
+				if it.Overview != "" {
+					ui.Column(c).Gap(6).Padding(13).Radius(13).Background(p.panel).Border(1, p.hairline).Children(func() {
+						ui.Text(c, "简介").FontSize(12).FontWeight(600)
+						ui.Text(c, it.Overview).FontSize(10.5).TextColor(p.muted)
 					})
 				}
 				ui.Column(c).Gap(7).Padding(13).Radius(13).Background(p.panel).Border(1, p.hairline).Children(func() {
@@ -939,10 +1082,58 @@ func (a *app) cycleMobileDefaultRate() {
 	a.invalidate()
 }
 
+// testMobileWebDAV lists the root with the fields on screen, before they are
+// saved: the sheet says whether the server answers and how many videos it has.
+func (a *app) testMobileWebDAV() {
+	if a.mobileWebdavTrying {
+		return
+	}
+	url := strings.TrimSpace(a.webdavURL)
+	if url == "" {
+		a.mobileWebdavTest = "请先填写服务器地址"
+		a.mobileWebdavTestOK = false
+		a.invalidate()
+		return
+	}
+	user, pass := strings.TrimSpace(a.webdavUser), a.webdavPass
+	a.mobileWebdavTrying = true
+	a.mobileWebdavTest = "正在连接…"
+	a.mobileWebdavTestOK = false
+	a.invalidate()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		start := time.Now()
+		c, err := webdav.New(webdav.Config{URL: url, User: user, Pass: pass})
+		count := 0
+		if err == nil {
+			var entries []webdav.Entry
+			entries, err = c.List(ctx, "")
+			if err == nil {
+				for _, e := range entries {
+					if !e.Dir && local.Extensions[strings.ToLower(path.Ext(e.Path))] {
+						count++
+					}
+				}
+			}
+		}
+		ms := time.Since(start).Milliseconds()
+		mygo.RunOnMain(func() {
+			a.mobileWebdavTrying = false
+			if err != nil {
+				a.mobileWebdavTest = "连接失败：" + err.Error()
+				a.mobileWebdavTestOK = false
+			} else {
+				a.mobileWebdavTest = fmt.Sprintf("连接成功 · 根目录 %d 个视频 · %d ms", count, ms)
+				a.mobileWebdavTestOK = true
+			}
+			a.invalidate()
+		})
+	}()
+}
+
 func (a *app) mobileSheet(c *ui.Context) {
-	mobile.Sheet(c, &a.mobileWebdavSheet, mobile.SheetOptions{
-		Detents: []float32{0.86}, Label: "WebDAV 设置",
-	}, func() {
+	a.mobilePanel(c, &a.mobileWebdavSheet, 0.86, func() {
 		p := colors()
 		ui.Scroll(c).Grow(1).Basis(0).Children(func() {
 			ui.Column(c).Padding(4, 18, 24, 18).Gap(12).Children(func() {
@@ -958,6 +1149,19 @@ func (a *app) mobileSheet(c *ui.Context) {
 				if a.webdavErr != "" {
 					ui.Text(c, a.webdavErr).FontSize(10).TextColor(ui.Hex("#ef8f7a"))
 				}
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ghostButton(c, "测试连接", iconRefresh, a.testMobileWebDAV)
+					if a.mobileWebdavTrying {
+						ui.Spinner(c).Size(14, 14)
+					}
+					if a.mobileWebdavTest != "" {
+						color := ui.Hex("#ef8f7a")
+						if a.mobileWebdavTestOK {
+							color = ui.Hex("#84c58b")
+						}
+						ui.Text(c, a.mobileWebdavTest).FontSize(9.5).TextColor(color).Shrink(1)
+					}
+				})
 				ui.Row(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
 					primaryButton(c, "保存并连接", iconCheck, func() {
 						a.saveWebDAV()
@@ -967,16 +1171,14 @@ func (a *app) mobileSheet(c *ui.Context) {
 							a.loadWebDAVPath("", true)
 						}
 					})
-					ghostButton(c, "关闭", nil, func() { a.mobileWebdavSheet = false })
+					ghostButton(c, "取消", nil, func() { a.mobileWebdavSheet = false })
 				})
 				ui.Text(c, "明文 HTTP 只在局域网需要。播放 4K 时由系统 MediaPlayer 硬解，不转码。").
 					FontSize(9.5).TextColor(p.faint)
 			})
 		})
 	})
-	mobile.Sheet(c, &a.mobileEpisodes, mobile.SheetOptions{
-		Detents: []float32{0.7}, Label: "选集",
-	}, func() {
+	a.mobilePanel(c, &a.mobileEpisodes, 0.7, func() {
 		eps := a.mobileSeriesOf(a.playing)
 		ui.Scroll(c).Grow(1).Basis(0).Children(func() {
 			ui.Column(c).Padding(4, 18, 24, 18).Gap(6).Children(func() {
@@ -998,6 +1200,105 @@ func (a *app) mobileSheet(c *ui.Context) {
 				}
 			})
 		})
+	})
+}
+
+// mobilePanel is the phone's bottom panel: a dimmed page, a rounded column
+// resting at a share of the window, and the content it holds. It is drawn in
+// the page rather than in an overlay so Android's back key still reaches
+// mobileBack: an overlay's Escape shortcut did not take the key on the phone,
+// which closed the app instead of the panel.
+func (a *app) mobilePanel(c *ui.Context, open *bool, heightRatio float32, content func()) {
+	if !*open {
+		return
+	}
+	p := colors()
+	_, winH := c.Size()
+	_, _, bottom, _ := c.SafeArea()
+	back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		Background(ui.RGBA(0, 0, 0, 0.58))
+	back.OnClick(func() {
+		*open = false
+		a.invalidate()
+	})
+	panel := ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).
+		Height(winH*heightRatio).
+		Background(p.panel).Radius(22, 22, 0, 0).
+		Shadow(0, -20, 50, 0, ui.RGBA(0, 0, 0, 0.5)).
+		Padding(8, 20, max(24, bottom), 20)
+	panel.Clicked()
+	panel.Children(func() {
+		ui.Box(c).Width(36).Height(5).Radius(2.5).
+			Background(ui.RGBA(235, 235, 245, 0.28)).
+			AlignSelf(ui.Center).Margin(0, 0, 12, 0)
+		ui.Column(c).Grow(1).Basis(0).Children(content)
+	})
+}
+
+// mobileMorePicker draws the detail page's actions over the page at once,
+// rather than through mobile.Sheet: the sheet waits for an animation frame
+// to come up, and a tap that only changes this menu gets none until the next
+// touch, which leaves it below the window. It is part of the page rather
+// than an overlay so Android's back key still reaches the page.
+func (a *app) mobileMorePicker(c *ui.Context) {
+	if !a.mobileMoreSheet {
+		return
+	}
+	p := colors()
+	_, _, bottom, _ := c.SafeArea()
+	back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		Background(ui.RGBA(0, 0, 0, 0.58))
+	back.OnClick(func() {
+		a.mobileMoreSheet = false
+		a.invalidate()
+	})
+	panel := ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).
+		Background(p.panel).Radius(22, 22, 0, 0).
+		Shadow(0, -20, 50, 0, ui.RGBA(0, 0, 0, 0.5)).
+		Padding(8, 20, max(24, bottom), 20)
+	panel.Clicked()
+	panel.Children(func() {
+		ui.Box(c).Width(36).Height(5).Radius(2.5).
+			Background(ui.RGBA(235, 235, 245, 0.28)).
+			AlignSelf(ui.Center).Margin(0, 0, 12, 0)
+		it := a.current
+		link := it.RemoteID
+		if link == "" {
+			link = it.Path
+		}
+		name := it.Name
+		if it.Path != "" {
+			name = filepath.Base(it.Path)
+		}
+		ui.Text(c, "更多").FontSize(20).FontWeight(700)
+		if link != "" {
+			row := mobile.ListRow(c.Key("copy-link"), mobile.RowOptions{
+				Title: "复制播放地址", Subtitle: link,
+			})
+			if row.Clicked() {
+				mygo.Clipboard.WriteText(link)
+				a.mobileMoreSheet = false
+				a.say("已复制播放地址")
+			}
+		}
+		if name != "" {
+			row := mobile.ListRow(c.Key("copy-name"), mobile.RowOptions{
+				Title: "复制文件名", Subtitle: name,
+			})
+			if row.Clicked() {
+				mygo.Clipboard.WriteText(name)
+				a.mobileMoreSheet = false
+				a.say("已复制文件名")
+			}
+		}
+		row := mobile.ListRow(c.Key("restart"), mobile.RowOptions{
+			Title: "从头开始", Subtitle: "回到 0:00 重新播放",
+		})
+		if row.Clicked() {
+			a.mobileMoreSheet = false
+			a.play(it, true)
+		}
+		ghostButton(c, "取消", nil, func() { a.mobileMoreSheet = false })
 	})
 }
 
@@ -1070,6 +1371,45 @@ func (a *app) mobileLine(it media.Item) string {
 		return line
 	}
 	return it.Subtitle()
+}
+
+// mobileDetailTags are the facts the file name carries, as the detail page's
+// small labels: resolution, codec, release and container.
+func mobileDetailTags(it media.Item) []string {
+	blob := strings.ToUpper(strings.Join([]string{it.Name, it.Path, it.RemoteID, it.Ext}, " "))
+	var tags []string
+	add := func(tag string) {
+		for _, old := range tags {
+			if old == tag {
+				return
+			}
+		}
+		tags = append(tags, tag)
+	}
+	switch {
+	case strings.Contains(blob, "4K"), strings.Contains(blob, "2160"):
+		add("4K")
+	case strings.Contains(blob, "1080"):
+		add("1080P")
+	}
+	switch {
+	case strings.Contains(blob, "H265"), strings.Contains(blob, "H.265"), strings.Contains(blob, "HEVC"):
+		add("H.265")
+	case strings.Contains(blob, "H264"), strings.Contains(blob, "H.264"), strings.Contains(blob, "AVC"):
+		add("H.264")
+	}
+	if strings.Contains(blob, "WEB-DL") || strings.Contains(blob, "WEBDL") {
+		add("WEB-DL")
+	}
+	if it.Ext != "" {
+		add(strings.ToUpper(strings.TrimPrefix(it.Ext, ".")))
+	}
+	if it.Source == "webdav" {
+		add("WebDAV")
+	} else if it.Source == "" {
+		add("本地")
+	}
+	return tags
 }
 
 func (a *app) mobileNewest(n int) []media.Item {

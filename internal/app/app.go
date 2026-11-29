@@ -263,6 +263,11 @@ type app struct {
 	mobileImportBusy   bool
 	mobileImportText   string
 	mobileSearchIndex  bool
+	mobileSearchRecent bool
+	mobileMoreSheet    bool
+	mobileWebdavTest   string
+	mobileWebdavTestOK bool
+	mobileWebdavTrying bool
 	mobilePanscan      float64
 	mobile             *mobilePlayback
 
@@ -681,6 +686,9 @@ func (a *app) goForward() {
 }
 
 func (a *app) openDetail(it media.Item) {
+	if isPhone() && a.route == pageSearch && a.store != nil {
+		a.store.AddRecentSearch(a.query)
+	}
 	a.history = append(a.history, a.route)
 	a.forward = nil
 	a.current = it

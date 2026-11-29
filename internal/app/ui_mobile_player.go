@@ -140,8 +140,17 @@ func (a *app) mobilePlayerControls(c *ui.Context) {
 			ui.Text(c, media.HumanDuration(a.playhead().Milliseconds())).
 				FontSize(9.5).TextColor(white).Width(44).TextAlign(ui.End)
 			a.seekBar(c)
-			ui.Text(c, media.HumanDuration(a.playLength().Milliseconds())).
-				FontSize(9.5).TextColor(white).Width(44)
+			length := a.playLength()
+			right := media.HumanDuration(length.Milliseconds())
+			if !a.playing.Live && length > 0 {
+				left := length - a.playhead()
+				if left < 0 {
+					left = 0
+				}
+				right = "-" + media.HumanDuration(left.Milliseconds())
+			}
+			ui.Text(c, right).
+				FontSize(9.5).TextColor(white).Width(52)
 		})
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(4, 0, 0, 0).Children(func() {
 			icon := iconPlay

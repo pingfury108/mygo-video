@@ -39,6 +39,9 @@ func (a *app) makeWebDAV() {
 	a.webdavIndexAt = time.Time{}
 	a.webdavAllItems = nil
 	a.mobileSearchIndex = false
+	a.mobileWebdavTest = ""
+	a.mobileWebdavTestOK = false
+	a.mobileWebdavTrying = false
 	if strings.TrimSpace(cfg.URL) == "" {
 		return
 	}
