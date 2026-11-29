@@ -60,8 +60,9 @@ func (a *app) loadWebDAVCache() {
 	}
 	a.webdavAllItems = c.Items
 	// A walk kept is what the source opens on, rather than a folder nobody
-	// asked to see.
-	a.webdavAll = len(c.Items) > 0
+	// asked to see. The phone always opens the folder browser and asks for
+	// the walk from its own button.
+	a.webdavAll = !isPhone() && len(c.Items) > 0
 	if c.ScannedAt > 0 {
 		a.webdavIndexAt = time.UnixMilli(c.ScannedAt)
 	}

@@ -338,8 +338,12 @@ func (a *app) mobileLibraryLine() string {
 		return "正在扫描…"
 	}
 	local := a.lib.Count()
-	if len(a.webdavVideos) > 0 {
-		return fmt.Sprintf("本地 %d · WebDAV %d", local, len(a.webdavVideos))
+	webdav := len(a.webdavVideos)
+	if a.webdavAll {
+		webdav = len(a.webdavAllItems)
+	}
+	if webdav > 0 {
+		return fmt.Sprintf("本地 %d · WebDAV %d", local, webdav)
 	}
 	return fmt.Sprintf("本地 %d 个", local)
 }
@@ -431,6 +435,9 @@ func (a *app) mobileWebdavLibrary(c *ui.Context) ui.Element {
 			primaryButton(c, "去设置", iconSettings, func() { a.mobileWebdavSheet = true })
 		})
 	}
+	if a.webdavAll {
+		return a.mobileWebdavAll(c)
+	}
 	if !a.webdavHasLoaded && !a.webdavBusy {
 		a.loadWebDAV()
 	}
@@ -449,6 +456,10 @@ func (a *app) mobileWebdavLibrary(c *ui.Context) ui.Element {
 			if a.webdavScanning {
 				ui.Text(c, fmt.Sprintf("扫描中 %d", a.webdavFound)).FontSize(10).TextColor(p.faint)
 			}
+			all := ui.ButtonBase(c).Height(30).PaddingX(10).Radius(9).Label("全部视频").FocusRing(false)
+			all.Background(ui.RGBA(255, 255, 255, 0.06)).TextColor(p.muted)
+			all.OnClick(a.showWebDAVAll)
+			all.Children(func() { ui.Text(c, "全部视频").FontSize(10.5) })
 		})
 		if a.webdavErr != "" {
 			root.Children(func() {
@@ -486,6 +497,66 @@ func (a *app) mobileWebdavLibrary(c *ui.Context) ui.Element {
 				if len(folders) == 0 && len(a.webdavVideos) == 0 {
 					a.mobileEmpty(c, "这个文件夹是空的", "", nil)
 				}
+			})
+		})
+	})
+	return root
+}
+
+// mobileWebdavAll is every video below the server root, kept by the same
+// walk the desktop's "all videos" page runs.
+func (a *app) mobileWebdavAll(c *ui.Context) ui.Element {
+	p := colors()
+	root := ui.Column(c).Fill()
+	root.Children(func() {
+		ui.Row(c).Padding(0, 18, 8, 18).Gap(8).AlignItems(ui.Center).Children(func() {
+			iconButton(c, iconBack, 15, "返回文件夹", func() {
+				a.webdavAll = false
+				a.invalidate()
+			})
+			ui.Text(c, "全部视频").FontSize(13).FontWeight(600)
+			if a.webdavScanning {
+				ui.Text(c, "扫描中").FontSize(10).TextColor(p.faint)
+			} else {
+				ui.Text(c, fmt.Sprintf("%d 个", len(a.webdavAllItems))).FontSize(10).TextColor(p.faint)
+			}
+			ui.Box(c).Grow(1)
+			label, action := "重新扫描", a.scanWebDAVAll
+			if a.webdavScanning {
+				label, action = "取消", a.cancelWebDAVScan
+			}
+			b := ui.ButtonBase(c).Height(30).PaddingX(10).Radius(9).Label(label).FocusRing(false)
+			b.Background(ui.RGBA(255, 255, 255, 0.06)).TextColor(p.muted)
+			b.OnClick(action)
+			b.Children(func() { ui.Text(c, label).FontSize(10.5) })
+		})
+		if a.webdavScanning {
+			ui.Row(c).Padding(0, 18, 8, 18).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Spinner(c).Size(12, 12)
+				ui.Text(c, fmt.Sprintf("已扫 %d 个文件夹 · %d 个视频", a.webdavScanned, a.webdavFound)).
+					FontSize(10).TextColor(p.faint)
+			})
+		}
+		items := a.groupSeries(a.webdavAllItems)
+		if len(items) == 0 {
+			title := "没有找到视频"
+			msg := "换一个文件夹再扫，或检查服务器上的文件。"
+			if a.webdavScanning {
+				title = "正在扫描…"
+				msg = "大目录可能要一会儿，可以取消。"
+			}
+			root.Children(func() {
+				a.mobileEmpty(c, title, msg, func() {
+					if !a.webdavScanning {
+						primaryButton(c, "重新扫描", iconRefresh, a.scanWebDAVAll)
+					}
+				})
+			})
+			return
+		}
+		ui.Scroll(c).Grow(1).TrackScroll(&a.webdavAllScroll).Children(func() {
+			ui.Column(c).Padding(2, 18, 28, 18).Children(func() {
+				a.mobileGrid(c, items)
 			})
 		})
 	})

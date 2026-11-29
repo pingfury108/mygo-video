@@ -804,7 +804,9 @@ func (a *app) switchSource(i int) {
 		a.webdavHasLoaded = false
 		a.webdavErr = ""
 		a.webdavScanning = false
-		a.webdavAll = len(a.webdavAllItems) > 0
+		// The phone's WebDAV page opens the folder browser; its own
+		// "all videos" button asks for the walk.
+		a.webdavAll = !isPhone() && len(a.webdavAllItems) > 0
 		atomic.AddInt32(&a.webdavGen, 1)
 	}
 	if i == sourceIPTV {
