@@ -136,6 +136,9 @@ jobs:
             cp "$d.dll" "../../../internal/gpudecode/ffmpeg/bin/lib$d.dll"
           done
           cp mg-avcodec.dll mg-avformat.dll mg-avutil.dll mg-swresamp.dll ../
+          # cgo links the MinGW runtime, which a Windows machine without the
+          # toolchain does not have: it goes beside the exe too.
+          cp "$(dirname "$(command -v x86_64-w64-mingw32-gcc)")/libwinpthread-1.dll" ../
           # The plain names must not be beside the exe: a decoder loading
           # avutil-61.dll by name would get MyGo's build again.
           rm -f avcodec-63.dll avformat-63.dll avutil-61.dll swresample-7.dll
