@@ -75,10 +75,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          # Build both macOS targets on Intel: darwin/arm64 needs no cgo, and
+          # the arm64 hosted runners are often unavailable.
+          - os: macos-15-intel
             target: darwin-arm64
             platform: darwin/arm64
-          - os: macos-latest
+          - os: macos-15-intel
             target: darwin-amd64
             platform: darwin/amd64
           - os: windows-latest
@@ -149,7 +151,11 @@ jobs:
         run: |
           bin="resources/${{ matrix.target }}/bin/ffmpeg"
           if [ -f "$bin.exe" ]; then bin="$bin.exe"; fi
-          "$bin" -version | head -1
+          if [ "${{ matrix.target }}" = "darwin-arm64" ] && [ "$(uname -m)" = "x86_64" ]; then
+            file "$bin"
+          else
+            "$bin" -version | head -1
+          fi
       - name: build
         env:
           # Signs the update manifests and archives the app reads.
