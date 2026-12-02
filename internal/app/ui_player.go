@@ -59,6 +59,18 @@ func (a *app) playerPage(c *ui.Context) {
 		a.playReady = true
 		a.diag("ready after %v", time.Since(a.playStarted))
 	}
+	// Media Foundation seeks a 4K HEVC stream at the keyframe before the
+	// resume position and decodes every picture up to it, which took 6–8
+	// seconds on this machine's plugin while the GPU decoder reached the
+	// same place in half a second. A system player that has shown nothing
+	// by then gives the video to the next engine from where it stands.
+	if !a.playReady && pl.Playing() && !a.slowStartTried && a.currentEngine() == engineSystem &&
+		time.Since(a.playStarted) > 2500*time.Millisecond && a.hasNextEngine() {
+		a.slowStartTried = true
+		if a.nextEngine(a.playhead()) {
+			return
+		}
+	}
 	// A series goes on to its next episode when one ends. The player reports
 	// Ended late, or never, so the end is read off the clock as well.
 	if pl.Ready() && a.playbackEnded() {

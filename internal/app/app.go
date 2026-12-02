@@ -311,7 +311,12 @@ type app struct {
 	// its first frame came.
 	playStarted time.Time
 	playReady   bool
-	progressAt  time.Time
+	// slowStartTried says the system player was given its few seconds and
+	// the next engine took over: Media Foundation spends seconds seeking a
+	// 4K HEVC stream to a resume position, while the GPU decoder reaches
+	// the same place at once.
+	slowStartTried bool
+	progressAt     time.Time
 
 	// The pointer over the video, for the controls to come back at the
 	// window's edges.
@@ -1505,6 +1510,7 @@ func (a *app) beginPlayback(it media.Item, p *ui.VideoPlayer, fromStart bool) {
 	a.danmaku = nil
 	a.playStarted = time.Now()
 	a.playReady = false
+	a.slowStartTried = false
 	a.fresh = fromStart
 	a.route = pagePlayer
 	a.rate = a.store.Rate()

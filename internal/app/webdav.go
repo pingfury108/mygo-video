@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/video"
 
 	"mygo-video/internal/executil"
 	"mygo-video/internal/ffbin"
@@ -262,6 +263,32 @@ func (a *app) playWebDAVSystem(it media.Item, d time.Duration) error {
 		a.hevcSource(streamproxy.Stream{URL: it.RemoteID, Headers: a.webdavAuth()}) {
 		kind = "remux"
 		tagHEVC = true
+	}
+	// A server that asks for no headers is read by the system's player
+	// itself: Media Foundation's own HTTP source reads a file in bigger
+	// pieces than the proxy's one request per range, and starts on the
+	// picture sooner.
+	if kind == "mp4" && len(a.webdavAuth()) == 0 &&
+		!a.hevcNeedsTranscode(streamproxy.Stream{URL: it.RemoteID, Type: kind}) {
+		player, err := video.OpenURL(it.RemoteID)
+		if err == nil {
+			a.diag("system player: direct %s", it.RemoteID)
+			a.webdavHLS = false
+			a.webdavBase = 0
+			a.proxyToken = ""
+			a.subs = nil
+			a.subsOn = false
+			a.retryStream = streamproxy.Stream{URL: it.RemoteID, Start: d}
+			a.beginPlayback(it, player, true)
+			if d > 0 {
+				player.Seek(d)
+				a.seek = d.Seconds()
+				a.seekHold = true
+				a.seekedAt = time.Now()
+			}
+			a.probeWebDAVDuration(it)
+			return nil
+		}
 	}
 	player, token, url, err := a.openStream(streamproxy.Stream{
 		URL:     it.RemoteID,
