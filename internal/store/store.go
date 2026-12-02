@@ -26,6 +26,9 @@ type Data struct {
 	Rate float64 `json:"rate,omitempty"`
 	// KeepAwakeOff turns off holding the screen on while a video plays.
 	KeepAwakeOff bool `json:"keepAwakeOff,omitempty"`
+	// PlaybackEngine is the player a video prefers on Windows: "auto",
+	// "system", "gpu" or "mpv". An empty value means auto.
+	PlaybackEngine string `json:"playbackEngine,omitempty"`
 	// RecentSearches are the phone's last queries, newest first.
 	RecentSearches []string `json:"recentSearches,omitempty"`
 	// AVOffsetMs moves the picture against the sound, in milliseconds: a
@@ -346,6 +349,38 @@ func (s *Store) KeepAwakeOff() bool {
 func (s *Store) SetKeepAwakeOff(v bool) {
 	s.mu.Lock()
 	s.data.KeepAwakeOff = v
+	s.mu.Unlock()
+	s.Save()
+}
+
+// The players a Windows video may prefer.
+const (
+	EngineAuto   = "auto"
+	EngineSystem = "system"
+	EngineGPU    = "gpu"
+	EngineMPV    = "mpv"
+)
+
+// PlaybackEngine is the player a video prefers; auto unless one was chosen.
+func (s *Store) PlaybackEngine() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch s.data.PlaybackEngine {
+	case EngineSystem, EngineGPU, EngineMPV:
+		return s.data.PlaybackEngine
+	}
+	return EngineAuto
+}
+
+// SetPlaybackEngine keeps the player videos prefer.
+func (s *Store) SetPlaybackEngine(v string) {
+	s.mu.Lock()
+	switch v {
+	case EngineSystem, EngineGPU, EngineMPV:
+		s.data.PlaybackEngine = v
+	default:
+		s.data.PlaybackEngine = ""
+	}
 	s.mu.Unlock()
 	s.Save()
 }

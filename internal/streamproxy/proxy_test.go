@@ -2,6 +2,7 @@ package streamproxy
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"io"
@@ -14,6 +15,47 @@ import (
 	"testing"
 	"time"
 )
+
+// TestStreamsDirect: an MP4 whose moov is at its end streams as it is only
+// from a source that answers byte ranges; a source that ignores them is
+// remuxed to HLS instead.
+func TestStreamsDirect(t *testing.T) {
+	moovAtEnd := []byte("\x00\x00\x00\x10mdat0123456789abcdef\x00\x00\x00\x08moov")
+	faststart := []byte("\x00\x00\x00\x08moov\x00\x00\x00\x08mdat")
+	cases := []struct {
+		name   string
+		data   []byte
+		ranged bool
+		want   bool
+	}{
+		{"ranges and moov at the end", moovAtEnd, true, true},
+		{"moov at the end, no ranges", moovAtEnd, false, false},
+		{"faststart, no ranges", faststart, false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if c.ranged && r.Header.Get("Range") != "" {
+					w.Header().Set("Accept-Ranges", "bytes")
+					w.Header().Set("Content-Range", "bytes 0-131071/1000")
+					w.WriteHeader(http.StatusPartialContent)
+					w.Write(c.data)
+					return
+				}
+				w.Write(c.data)
+			}))
+			defer srv.Close()
+			p, err := New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			if got := p.streamsDirect(context.Background(), &Stream{URL: srv.URL}, srv.URL); got != c.want {
+				t.Fatalf("streamsDirect = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
 
 const referer = "https://example.com/watch"
 

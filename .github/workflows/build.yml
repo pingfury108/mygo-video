@@ -115,14 +115,32 @@ jobs:
         if: matrix.target == 'windows-amd64'
         shell: bash
         run: |
-          # The linker takes the DLLs from the decoder's own directory,
-          # which the checkout lacks, under their lib prefix, which -lavcodec-63
-          # finds; beside the exe they load at runtime by their plain names.
+          # Windows resolves a DLL loaded by name to one already loaded in the
+          # process, whatever directory it came from. A third-party HEVC
+          # decoder MFT loads its own avcodec-63.dll, which imports
+          # avutil-61.dll: MyGo's copy of that name was already loaded, so the
+          # decoder ran its build against MyGo's avutil and corrupted the heap.
+          # Ship MyGo's ffmpeg DLLs under names of their own instead, which no
+          # other decoder can take for its own.
           mkdir -p internal/gpudecode/ffmpeg/bin
           cd resources/windows-amd64/bin
-          for d in avcodec-63 avformat-63 avutil-61 swresample-7; do cp "$d.dll" "lib$d.dll"; done
-          cp lib*.dll ../../../internal/gpudecode/ffmpeg/bin/
-          cp avcodec-63.dll avformat-63.dll avutil-61.dll swresample-7.dll ../
+          go run ../../../cmd/fixffmpegdll avcodec-63.dll avformat-63.dll avutil-61.dll swresample-7.dll
+          cp avcodec-63.dll mg-avcodec.dll
+          cp avformat-63.dll mg-avformat.dll
+          cp avutil-61.dll mg-avutil.dll
+          cp swresample-7.dll mg-swresamp.dll
+          # The linker takes the DLLs from the decoder's own directory under
+          # their lib prefix, which -lmg-avcodec finds; beside the exe they
+          # load at runtime under the names the imports name.
+          for d in mg-avcodec mg-avformat mg-avutil mg-swresamp; do
+            cp "$d.dll" "../../../internal/gpudecode/ffmpeg/bin/lib$d.dll"
+          done
+          cp mg-avcodec.dll mg-avformat.dll mg-avutil.dll mg-swresamp.dll ../
+          # The plain names must not be beside the exe: a decoder loading
+          # avutil-61.dll by name would get MyGo's build again.
+          rm -f avcodec-63.dll avformat-63.dll avutil-61.dll swresample-7.dll
+          # The DLLs are only needed beside the exe, not in bin.
+          rm -f mg-avcodec.dll mg-avformat.dll mg-avutil.dll mg-swresamp.dll
       - name: check the tool
         shell: bash
         run: |

@@ -113,15 +113,19 @@ func (a *app) playerPage(c *ui.Context) {
 				}
 			case a.retryPending == a.playing.ID:
 				msg := "正在换一种方式打开…"
-				if a.retryStage[a.playing.ID] >= 2 {
+				if a.retryStage[a.playing.ID] == 2 {
 					msg = "正在转码，可能较慢…"
+				} else if a.retryStage[a.playing.ID] > 2 {
+					msg = "正在换一个播放器…"
 				}
 				a.playerMessage(c, msg, "", false, nil)
 			case a.canRetry():
 				a.scheduleRetry()
 				msg := "正在换一种方式打开…"
-				if a.retryStage[a.playing.ID] >= 2 {
+				if a.retryStage[a.playing.ID] == 2 {
 					msg = "正在转码，可能较慢…"
+				} else if a.retryStage[a.playing.ID] > 2 {
+					msg = "正在换一个播放器…"
 				}
 				a.playerMessage(c, msg, "", false, nil)
 			default:

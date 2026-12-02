@@ -104,9 +104,14 @@ type app struct {
 	retryStream  streamproxy.Stream
 	retryStage   map[string]int
 	retryPending string
-	// hevcExt is whether Microsoft's HEVC decoder is installed, checked once.
-	hevcExt        bool
-	hevcExtChecked bool
+	// playEngines is the players this playback is tried with, first to
+	// last, and playEngineAt the one playing now.
+	playEngines  []playEngine
+	playEngineAt int
+	// hevcDecoder says an HEVC decoder Media Foundation can use is on the
+	// machine, checked once.
+	hevcDecoder bool
+	hevcChecked bool
 	// hevcProbe remembers what ffmpeg said of a stream, so a retry does
 	// not open it again over the network.
 	hevcProbe map[string]bool
@@ -983,31 +988,59 @@ func (a *app) play(it media.Item, fromStart bool) {
 		return
 	}
 	a.closePlayer()
-	// AVFoundation turns down the containers ffmpeg writes, such as MKV.
-	// They go through ffmpeg before the player sees one, rather than
-	// waiting for it to fail.
-	if needsFFmpegBeforeOpen(it.Path) && a.playRemuxed(it, fromStart) {
-		return
-	}
-	p, err := video.Open(it.Path)
-	if err != nil {
-		// Media Foundation, on Windows, turns down some containers and
-		// codecs; ffmpeg can remux most of them into HLS it takes.
-		if a.playRemuxed(it, fromStart) {
+	a.prepareEngines(it)
+	var lastErr error
+	for _, e := range a.playEngines {
+		switch e {
+		case engineGPU:
+			p, ok := a.gpuPlayer(it)
+			if !ok {
+				continue
+			}
+			a.loadLocalSubs(it)
+			a.retryStream = streamproxy.Stream{URL: it.Path}
+			a.beginPlayback(it, p, fromStart)
+			return
+		case engineMPV:
+			start := time.Duration(0)
+			if !fromStart {
+				if prog, ok := a.store.Progress(it.ID); ok && prog.Started() {
+					start = time.Duration(prog.Position) * time.Millisecond
+				}
+			}
+			if a.playMPV(it, start) {
+				return
+			}
+		case engineSystem:
+			// AVFoundation turns down the containers ffmpeg writes, such
+			// as MKV. They go through ffmpeg before the player sees one,
+			// rather than waiting for it to fail.
+			if needsFFmpegBeforeOpen(it.Path) && a.playRemuxed(it, fromStart) {
+				return
+			}
+			p, err := video.Open(it.Path)
+			if err != nil {
+				lastErr = err
+				// Media Foundation, on Windows, turns down some
+				// containers and codecs; ffmpeg can remux most of them
+				// into HLS it takes.
+				if a.playRemuxed(it, fromStart) {
+					return
+				}
+				continue
+			}
+			a.loadLocalSubs(it)
+			a.retryStream = streamproxy.Stream{URL: it.Path}
+			a.beginPlayback(it, p, fromStart)
 			return
 		}
-		a.say("打不开这个视频：%v", err)
-		a.openDetail(it)
-		return
 	}
-	a.subs = subtitle.Load(it.Path)
-	a.subsOn = len(a.subs) > 0
-	if len(a.subs) == 0 && a.ffmpeg != "" {
-		a.extractSubs(it)
+	if lastErr != nil {
+		a.say("打不开这个视频：%v", lastErr)
+	} else {
+		a.say("打不开这个视频")
 	}
-	a.retryStream = streamproxy.Stream{URL: it.Path}
-
-	a.beginPlayback(it, p, fromStart)
+	a.openDetail(it)
 }
 
 // extractSubs takes the first subtitle track ffmpeg finds inside the video,
@@ -1197,14 +1230,25 @@ func (a *app) openPlayback(it media.Item, pb *media.Playback, err error, fromSta
 		return
 	}
 	// A file plays here, its picture kept on the GPU; mpv takes it where that
-	// fails, in a window of its own.
+	// fails, in a window of its own. The system player is the last way in,
+	// below.
+	a.prepareEngines(it)
 	if !pb.Live && kind != "dash" && kind != "flv" {
-		if p, ok := a.gpuPlayer(it); ok {
-			a.beginPlayback(it, p, fromStart)
-			return
-		}
-		if a.playMPV(it, 0) {
-			return
+		for _, e := range a.playEngines {
+			if e == engineSystem {
+				break
+			}
+			switch e {
+			case engineGPU:
+				if p, ok := a.gpuPlayer(it); ok {
+					a.beginPlayback(it, p, fromStart)
+					return
+				}
+			case engineMPV:
+				if a.playMPV(it, 0) {
+					return
+				}
+			}
 		}
 	}
 	player, token, url, err := a.openStream(streamproxy.Stream{
@@ -1257,7 +1301,16 @@ func (a *app) canRetry() bool {
 		return false
 	}
 	if a.route != pagePlayer || a.retryStream.URL == "" ||
-		a.retryPending == a.playing.ID || a.retryStage[a.playing.ID] >= 2 {
+		a.retryPending == a.playing.ID {
+		return false
+	}
+	stage := a.retryStage[a.playing.ID]
+	if stage > 2 {
+		return a.hasNextEngine()
+	}
+	// The transcode is the last way in for the system player: after it,
+	// the next player of the order takes the video.
+	if stage == 2 && !a.hasNextEngine() {
 		return false
 	}
 	return true
@@ -1311,6 +1364,16 @@ func (a *app) retryPlayback() {
 	}
 	s := a.retryStream
 	resume := a.playhead()
+	if a.retryStage[a.playing.ID] > 2 {
+		if a.currentEngine() == engineGPU && a.playing.Source == "webdav" {
+			a.webdavGPUFailed[a.playing.ID] = true
+		}
+		if a.nextEngine(resume) {
+			return
+		}
+		a.say("这个视频打不开")
+		return
+	}
 	// The GPU decoder failed on this file: mpv is the next way in, and
 	// the one known to keep a 4K picture with its sound, when this build
 	// ships it. It takes the file in a window of its own.
@@ -1326,9 +1389,13 @@ func (a *app) retryPlayback() {
 		a.leavePlayer()
 		return
 	}
+	failedEngine := a.currentEngine()
+	a.setCurrentEngine(engineSystem)
 	webdav := a.playing.Source == "webdav"
 	if webdav {
-		a.webdavGPUFailed[a.playing.ID] = true
+		if failedEngine == engineGPU {
+			a.webdavGPUFailed[a.playing.ID] = true
+		}
 		if a.playReady {
 			// A video that played and broke off goes on where it stood.
 			// One that never showed a picture keeps the place it was
@@ -1358,12 +1425,18 @@ func (a *app) retryPlayback() {
 	}
 	url, token, err := a.proxy.Open(s)
 	if err != nil {
+		if a.nextEngine(resume) {
+			return
+		}
 		a.say("换一种方式也打不开：%v", err)
 		return
 	}
 	player, err := video.OpenURL(url)
 	if err != nil {
 		a.proxy.Forget(token)
+		if a.nextEngine(resume) {
+			return
+		}
 		a.say("%v", err)
 		return
 	}
@@ -1406,6 +1479,7 @@ func (a *app) beginPlayback(it media.Item, p *ui.VideoPlayer, fromStart bool) {
 		a.say("正在复制数据，暂时不能播放")
 		return
 	}
+	a.stopMPV()
 	// A caller that already plays the video on the GPU passes its player; one
 	// that has the system's player gets the GPU one here, where it takes the
 	// codec.
@@ -1648,22 +1722,31 @@ func (a *app) logTools() {
 	}
 }
 
-// hevcExtensionInstalled says Microsoft's HEVC decoder is on the machine, in
-// which case the player takes HEVC as it is and nothing is transcoded.
-func (a *app) hevcExtensionInstalled() bool {
+// hevcDecoderAvailable says Media Foundation can decode HEVC here, in which
+// case the player takes it as it is and nothing is transcoded. The decoder
+// may be Microsoft's Appx extension or a plain MFT installed for the machine,
+// such as HEVC4K, which has no package directory to look for.
+func (a *app) hevcDecoderAvailable() bool {
 	if runtime.GOOS != "windows" {
 		return false
 	}
-	if a.hevcExtChecked {
-		return a.hevcExt
+	if a.hevcChecked {
+		return a.hevcDecoder
 	}
-	a.hevcExtChecked = true
+	a.hevcChecked = true
 	dirs, _ := filepath.Glob(filepath.Join(systemLocalAppData(), "Packages", "Microsoft.HEVCVideoExtension*"))
-	a.hevcExt = len(dirs) > 0
-	if a.hevcExt {
+	if len(dirs) > 0 {
+		a.hevcDecoder = true
 		a.diag("hevc extension found: %s", dirs[0])
+		return true
 	}
-	return a.hevcExt
+	a.hevcDecoder = hevcMFTInstalled()
+	if a.hevcDecoder {
+		a.diag("hevc decoder MFT found")
+	} else {
+		a.diag("hevc decoder not found")
+	}
+	return a.hevcDecoder
 }
 
 // pickVideoEncoder is the encoder a transcode uses. It is x264 always: GPU
@@ -1677,7 +1760,7 @@ func (a *app) pickVideoEncoder() string {
 // cannot decode without Microsoft's extension: its audio would play and its
 // picture stay black, without an error to notice.
 func (a *app) hevcNeedsTranscode(s streamproxy.Stream) bool {
-	if a.ffmpeg == "" || runtime.GOOS != "windows" || a.hevcExtensionInstalled() {
+	if a.ffmpeg == "" || runtime.GOOS != "windows" || a.hevcDecoderAvailable() {
 		return false
 	}
 	// Only a file handed over as it is can be HEVC the player cannot take;

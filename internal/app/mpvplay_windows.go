@@ -35,6 +35,7 @@ func (a *app) playMPV(it media.Item, start time.Duration) bool {
 	if a.dataDirBusy {
 		return false
 	}
+	a.stopMPV()
 	bin := a.mpvBin()
 	if bin == "" {
 		return false

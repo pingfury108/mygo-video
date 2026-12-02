@@ -194,35 +194,60 @@ func (a *app) playWebDAVAt(it media.Item, d time.Duration) {
 		a.streamDuration = 0
 		a.streamDurationID = it.ID
 	}
-	// The GPU decoder plays the file as it is, inside this window: the
-	// picture stays on the GPU, and the transcode below is only for the
-	// system's player, which has no HEVC decoder.
-	var gpu *ui.VideoPlayer
-	if !a.webdavGPUFailed[it.ID] {
-		gpu, _ = a.gpuPlayer(it)
-	}
-	if gpu != nil {
-		p := gpu
-		// The playhead is the player's own, on the file's timeline: a
-		// remux of the playback before it must not shift it again.
-		a.webdavHLS = false
-		a.webdavBase = 0
-		a.subs = nil
-		a.subsOn = false
-		a.retryStream = streamproxy.Stream{URL: it.RemoteID, Headers: a.webdavAuth(), Start: d}
-		if d > 0 {
-			p.Seek(d)
+	a.prepareEngines(it)
+	var lastErr error
+	for _, e := range a.playEngines {
+		switch e {
+		case engineGPU:
+			// The GPU decoder plays the file as it is, inside this
+			// window: the picture stays on the GPU, and the transcode is
+			// only for the system's player, which has no HEVC decoder.
+			if a.webdavGPUFailed[it.ID] {
+				continue
+			}
+			p, ok := a.gpuPlayer(it)
+			if !ok {
+				continue
+			}
+			// The playhead is the player's own, on the file's timeline: a
+			// remux of the playback before it must not shift it again.
+			a.webdavHLS = false
+			a.webdavBase = 0
+			a.subs = nil
+			a.subsOn = false
+			a.retryStream = streamproxy.Stream{URL: it.RemoteID, Headers: a.webdavAuth(), Start: d}
+			if d > 0 {
+				p.Seek(d)
+			}
+			a.beginPlayback(it, p, true)
+			// A stream whose length its container does not carry: ffmpeg
+			// reads the segments and says how long it is.
+			a.probeWebDAVDuration(it)
+			return
+		case engineMPV:
+			// mpv plays it in a window of its own, where the sound keeps
+			// its clock.
+			if a.playMPV(it, d) {
+				return
+			}
+		case engineSystem:
+			if err := a.playWebDAVSystem(it, d); err != nil {
+				lastErr = err
+				continue
+			}
+			return
 		}
-		a.beginPlayback(it, p, true)
-		// A stream whose length its container does not carry: ffmpeg
-		// reads the segments and says how long it is.
-		a.probeWebDAVDuration(it)
-		return
 	}
-	// mpv plays it in a window of its own, where the sound keeps its clock.
-	if a.playMPV(it, d) {
-		return
+	if lastErr != nil {
+		a.say("%v", lastErr)
+	} else {
+		a.say("打不开这个视频")
 	}
+}
+
+// playWebDAVSystem plays a WebDAV file with the system's media framework,
+// remuxing it to HLS where Media Foundation or AVFoundation needs that.
+func (a *app) playWebDAVSystem(it media.Item, d time.Duration) error {
 	kind := "mp4"
 	if strings.HasSuffix(strings.ToLower(it.RemoteID), ".m3u8") {
 		kind = "hls"
@@ -247,8 +272,7 @@ func (a *app) playWebDAVAt(it media.Item, d time.Duration) {
 		TagHEVC: tagHEVC,
 	})
 	if err != nil {
-		a.say("%v", err)
-		return
+		return err
 	}
 	// Only the remux really starts at d in ffmpeg. A file AVFoundation
 	// opens itself starts at zero, and is seeked after opening; counting
@@ -274,6 +298,7 @@ func (a *app) playWebDAVAt(it media.Item, d time.Duration) {
 		a.seekedAt = time.Now()
 	}
 	a.probeWebDAVDuration(it)
+	return nil
 }
 
 // probeStreamDuration asks ffmpeg how long the video is: an HLS remux

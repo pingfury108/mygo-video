@@ -2,12 +2,14 @@ package app
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-video/internal/ffbin"
 	"mygo-video/internal/plugin"
+	"mygo-video/internal/store"
 )
 
 // settingsPage holds what the app does with files, and what it will do with
@@ -32,6 +34,9 @@ func (a *app) settingsPage(c *ui.Context) {
 			})
 
 			settingsCard(c, "播放", func() {
+				if runtime.GOOS == "windows" {
+					a.playbackEngineRow(c)
+				}
 				fact(c, "空格", "播放 / 暂停")
 				fact(c, "← →", "后退 / 快进 10 秒")
 				fact(c, "↑ ↓", "音量")
@@ -85,6 +90,31 @@ func (a *app) settingsPage(c *ui.Context) {
 			})
 		})
 	})
+}
+
+// playbackEngineRow chooses the player Windows videos prefer.
+func (a *app) playbackEngineRow(c *ui.Context) {
+	p := colors()
+	values := []string{
+		store.EngineAuto, store.EngineSystem,
+		store.EngineGPU, store.EngineMPV,
+	}
+	labels := []string{"自动", "系统解码", "MyGo GPU", "mpv"}
+	idx := 0
+	for i, v := range values {
+		if v == a.store.PlaybackEngine() {
+			idx = i
+		}
+	}
+	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "播放引擎").FontSize(11.5).TextColor(p.muted).Width(64)
+		if v := ui.Segmented(c, &idx, labels...); v.Changed() {
+			a.store.SetPlaybackEngine(values[idx])
+			a.invalidate()
+		}
+	})
+	ui.Text(c, "自动：系统 HEVC 解码可用时优先用系统播放器，其余情况保持原有策略；失败会自动回退。").
+		FontSize(11).TextColor(p.faint)
 }
 
 // toolRow is one program the app looks for.

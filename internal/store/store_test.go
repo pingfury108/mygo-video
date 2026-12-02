@@ -63,3 +63,26 @@ func TestPluginEnabledKept(t *testing.T) {
 		t.Fatal("plugin not forgotten")
 	}
 }
+
+func TestPlaybackEngineKept(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.PlaybackEngine(); got != EngineAuto {
+		t.Fatalf("default engine = %q, want %q", got, EngineAuto)
+	}
+	s.SetPlaybackEngine(EngineSystem)
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.PlaybackEngine(); got != EngineSystem {
+		t.Fatalf("engine = %q, want %q", got, EngineSystem)
+	}
+	again.SetPlaybackEngine("bogus")
+	if got := again.PlaybackEngine(); got != EngineAuto {
+		t.Fatalf("unknown engine = %q, want %q", got, EngineAuto)
+	}
+}

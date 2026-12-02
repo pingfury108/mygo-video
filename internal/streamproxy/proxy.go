@@ -98,8 +98,9 @@ type Proxy struct {
 	mu      sync.Mutex
 	streams map[string]*Stream
 	keys    map[string][]byte
-	// faststart says whether an MP4's moov is at its start, by URL.
-	faststart map[string]bool
+	// direct says whether the system's player can read an MP4 from its URL
+	// as it comes, by URL.
+	direct map[string]bool
 }
 
 // New starts a proxy on a loopback port of its own.
@@ -109,12 +110,12 @@ func New() (*Proxy, error) {
 		return nil, err
 	}
 	p := &Proxy{
-		ln:        ln,
-		base:      "http://" + ln.Addr().String(),
-		client:    &http.Client{Transport: &http.Transport{DisableCompression: true}},
-		streams:   map[string]*Stream{},
-		keys:      map[string][]byte{},
-		faststart: map[string]bool{},
+		ln:      ln,
+		base:    "http://" + ln.Addr().String(),
+		client:  &http.Client{Transport: &http.Transport{DisableCompression: true}},
+		streams: map[string]*Stream{},
+		keys:    map[string][]byte{},
+		direct:  map[string]bool{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/s/", p.serve)
@@ -155,10 +156,11 @@ func (p *Proxy) Open(s Stream) (string, string, error) {
 		return "", "", err
 	}
 
-	// An MP4 with its moov at the end can't be streamed by the system's
-	// player over HTTP: it waits for the whole file. Remux it to HLS as it
-	// comes, which the player begins on at once.
-	if s.Audio != "" || s.Type == "dash" || s.Type == "flv" || s.Type == "remux" || s.Type == "transcode" {
+	// A stream that needs joining, or a file the system's player cannot
+	// read as it comes, is remuxed to HLS, which the player begins on at
+	// once.
+	if s.Audio != "" || s.Type == "dash" || s.Type == "flv" || s.Type == "transcode" ||
+		s.Type == "remux" {
 		if s.FFmpeg == "" {
 			return "", "", errors.New("streamproxy: this stream needs ffmpeg")
 		}
@@ -182,13 +184,15 @@ func (p *Proxy) Open(s Stream) (string, string, error) {
 		p.mu.Unlock()
 		return p.base + "/s/" + token + "/hls/index.m3u8", token, nil
 	}
-	// Media Foundation plays a file whose index sits at its end no better than
-	// it plays HEVC: it waits, then gives up. AVFoundation reads one as it is.
+	// An MP4 whose moov is at its end streams over HTTP only when the
+	// source answers byte ranges, which the player reads it by: the moov,
+	// then the part it begins on. A source that ignores ranges leaves the
+	// player waiting for the whole file, so it is remuxed to HLS instead.
 	if runtime.GOOS == "windows" && s.Type == "mp4" && s.FFmpeg != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		fast := p.isFaststart(ctx, &s, s.URL)
+		direct := p.streamsDirect(ctx, &s, s.URL)
 		cancel()
-		if !fast {
+		if !direct {
 			if job, err := p.startHLS(&s); err == nil {
 				s.hls = job
 				p.mu.Lock()
@@ -395,11 +399,13 @@ func (p *Proxy) serveKey(w http.ResponseWriter, r *http.Request, s *Stream, raw 
 	w.Write(key)
 }
 
-// isFaststart says whether an MP4's moov comes before its mdat, which the
-// system's player needs to stream it over HTTP.
-func (p *Proxy) isFaststart(ctx context.Context, s *Stream, raw string) bool {
+// streamsDirect says whether the system's player can read an MP4 from raw
+// as it comes: its moov is at the start, or the source answers byte ranges,
+// by which the player reads a moov at the end without waiting for the whole
+// file.
+func (p *Proxy) streamsDirect(ctx context.Context, s *Stream, raw string) bool {
 	p.mu.Lock()
-	v, ok := p.faststart[raw]
+	v, ok := p.direct[raw]
 	p.mu.Unlock()
 	if ok {
 		return v
@@ -416,9 +422,11 @@ func (p *Proxy) isFaststart(ctx context.Context, s *Stream, raw string) bool {
 	if err != nil {
 		return true
 	}
-	v = moovBeforeMdat(data)
+	ranged := resp.StatusCode == http.StatusPartialContent ||
+		strings.Contains(strings.ToLower(resp.Header.Get("Accept-Ranges")), "bytes")
+	v = ranged || moovBeforeMdat(data)
 	p.mu.Lock()
-	p.faststart[raw] = v
+	p.direct[raw] = v
 	p.mu.Unlock()
 	return v
 }
