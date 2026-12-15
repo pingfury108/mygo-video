@@ -131,6 +131,7 @@ func (a *app) loadWebDAVPath(dir string, force bool) {
 // webdavItemsFrom are the videos of a folder, as the pages show them.
 func (a *app) webdavItemsFrom(entries []webdav.Entry) []media.Item {
 	var items []media.Item
+	var paths []string
 	for _, e := range entries {
 		if e.Dir {
 			continue
@@ -158,7 +159,9 @@ func (a *app) webdavItemsFrom(entries []webdav.Entry) []media.Item {
 			Size:     e.Size,
 			ModTime:  e.ModTime,
 		})
+		paths = append(paths, e.Path)
 	}
+	local.SupplementNames(items, paths)
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	return items
 }
@@ -467,7 +470,7 @@ func (a *app) webdavHome(c *ui.Context) {
 			if len(a.webdavVideos) > 0 {
 				ui.Column(c).Gap(12).Children(func() {
 					sectionHead(c, "视频", fmt.Sprintf("%d 个", len(a.webdavVideos)), nil)
-					a.cardRow(c, a.webdavVideos)
+					a.cardRow(c, a.groupSupplementalSeries(a.webdavVideos))
 				})
 			}
 
@@ -576,7 +579,7 @@ func (a *app) webdavAllView(c *ui.Context) {
 		}
 		return
 	}
-	a.videoGrid(c, a.webdavAllItems, &a.webdavAllGrid, 32)
+	a.videoGrid(c, a.groupSupplementalSeries(a.webdavAllItems), &a.webdavAllGrid, 32)
 }
 
 // scanWebDAVAll lists every folder below the one showing, keeping the

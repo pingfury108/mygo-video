@@ -805,6 +805,9 @@ func (a *app) mobileSearchResults() []media.Item {
 	var out []media.Item
 	for _, it := range pool {
 		haystack := strings.ToLower(strings.Join([]string{it.Name, it.Series, it.EpisodeLabel(), it.Path, it.RemoteID}, " "))
+		if it.Sequence != nil {
+			haystack += " " + strings.ToLower(it.Sequence.Title)
+		}
 		if strings.Contains(haystack, q) {
 			out = append(out, it)
 		}
@@ -933,7 +936,7 @@ func (a *app) mobileEpisodeChip(c *ui.Context, ep media.Item, current bool) {
 			color = p.accent
 		}
 		ui.Text(c, label).FontSize(9.5).FontWeight(700).TextColor(color)
-		status := fmt.Sprintf("第 %d 集", ep.Episode)
+		status := ep.EpisodeDescription()
 		if prog.Done {
 			status = "已看完"
 		} else if prog.Started() {
@@ -1189,7 +1192,7 @@ func (a *app) mobileSheet(c *ui.Context) {
 				for _, ep := range eps {
 					ep := ep
 					row := mobile.ListRow(c.Key(ep.ID), mobile.RowOptions{
-						Title:      ep.EpisodeLabel() + " · 第 " + fmt.Sprint(ep.Episode) + " 集",
+						Title:      ep.EpisodeLabel() + " · " + ep.EpisodeDescription(),
 						Subtitle:   a.mobileLine(ep),
 						Disclosure: ep.ID == a.playing.ID,
 					})
@@ -1482,7 +1485,7 @@ func (a *app) mobileSeriesOf(it media.Item) []media.Item {
 	seen := map[string]bool{}
 	var out []media.Item
 	for _, x := range pool {
-		if x.Series != it.Series || seen[x.ID] {
+		if x.SeriesIdentity() != it.SeriesIdentity() || seen[x.ID] {
 			continue
 		}
 		seen[x.ID] = true
@@ -1492,10 +1495,7 @@ func (a *app) mobileSeriesOf(it media.Item) []media.Item {
 		return nil
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Season != out[j].Season {
-			return out[i].Season < out[j].Season
-		}
-		return out[i].Episode < out[j].Episode
+		return media.EpisodeLess(out[i], out[j])
 	})
 	return out
 }

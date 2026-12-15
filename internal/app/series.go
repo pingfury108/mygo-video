@@ -20,7 +20,7 @@ func (a *app) seriesOf(it media.Item) []media.Item {
 	}
 	var out []media.Item
 	for _, x := range a.items() {
-		if x.Series == it.Series {
+		if x.SeriesIdentity() == it.SeriesIdentity() {
 			out = append(out, x)
 		}
 	}
@@ -28,10 +28,7 @@ func (a *app) seriesOf(it media.Item) []media.Item {
 		return nil
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Season != out[j].Season {
-			return out[i].Season < out[j].Season
-		}
-		return out[i].Episode < out[j].Episode
+		return media.EpisodeLess(out[i], out[j])
 	})
 	return out
 }
@@ -92,7 +89,7 @@ func (a *app) episodeChip(c *ui.Context, ep media.Item, current bool) {
 		}
 		ui.Text(c, ep.EpisodeLabel()).FontSize(10).FontWeight(700).TextColor(color)
 		ui.Column(c).Gap(2).Grow(1).Children(func() {
-			status := fmt.Sprintf("第 %d 集", ep.Episode)
+			status := ep.EpisodeDescription()
 			switch {
 			case prog.Done:
 				status = "已看完"
@@ -119,14 +116,35 @@ func (a *app) groupSeries(items []media.Item) []media.Item {
 			out = append(out, it)
 			continue
 		}
-		if i, ok := at[it.Series]; ok {
+		if i, ok := at[it.SeriesIdentity()]; ok {
 			if a.betterEpisode(it, out[i]) {
 				out[i] = it
 			}
 			continue
 		}
-		at[it.Series] = len(out)
+		at[it.SeriesIdentity()] = len(out)
 		out = append(out, it)
+	}
+	return out
+}
+
+func (a *app) groupSupplementalSeries(items []media.Item) []media.Item {
+	out := make([]media.Item, 0, len(items))
+	at := map[string]int{}
+	for _, item := range items {
+		if item.Sequence == nil {
+			out = append(out, item)
+			continue
+		}
+		key := item.SeriesIdentity()
+		if index, ok := at[key]; ok {
+			if a.betterEpisode(item, out[index]) {
+				out[index] = item
+			}
+			continue
+		}
+		at[key] = len(out)
+		out = append(out, item)
 	}
 	return out
 }
@@ -144,10 +162,7 @@ func (a *app) betterEpisode(b, a1 media.Item) bool {
 	if sb && sa {
 		return pb.Updated > pa.Updated
 	}
-	if b.Season != a1.Season {
-		return b.Season > a1.Season
-	}
-	return b.Episode > a1.Episode
+	return media.EpisodeLess(a1, b)
 }
 
 // seriesLine is what a series' card says under its name: how many episodes
@@ -159,6 +174,9 @@ func (a *app) seriesLine(it media.Item) string {
 	eps := a.seriesOf(it)
 	if len(eps) < 2 {
 		return ""
+	}
+	if it.Sequence != nil {
+		return fmt.Sprintf("已收录 %d 个视频 · %s", len(eps), it.EpisodeLabel())
 	}
 	if prog, ok := a.store.Progress(it.ID); ok && prog.Started() {
 		return fmt.Sprintf("全 %d 集 · 看到 %s", len(eps), it.EpisodeLabel())

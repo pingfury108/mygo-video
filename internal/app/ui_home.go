@@ -75,7 +75,7 @@ func (a *app) homePage(c *ui.Context) {
 					if it.ID == lead.ID {
 						continue
 					}
-					if lead.Series != "" && it.Series == lead.Series {
+					if lead.Series != "" && it.SeriesIdentity() == lead.SeriesIdentity() {
 						continue
 					}
 					filtered = append(filtered, it)

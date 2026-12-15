@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -165,7 +166,12 @@ func (a *app) searchResults() []media.Item {
 		}
 		var out []media.Item
 		for _, it := range a.webdavVideos {
-			if strings.Contains(strings.ToLower(it.Name), q) {
+			name := it.Name
+			if it.Sequence != nil {
+				original, _ := url.PathUnescape(it.RemoteID)
+				name = strings.Join([]string{name, it.Sequence.Title, it.EpisodeLabel(), original}, " ")
+			}
+			if strings.Contains(strings.ToLower(name), q) {
 				out = append(out, it)
 			}
 		}

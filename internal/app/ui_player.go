@@ -555,8 +555,12 @@ func (a *app) drawerEpisode(c *ui.Context, ep media.Item) {
 		if current {
 			color = p.accent
 		}
-		ui.Text(c, ep.EpisodeLabel()).FontSize(11).FontWeight(700).Width(56).TextColor(color)
-		ui.Text(c, fmt.Sprintf("第 %d 集", ep.Episode)).FontSize(12).
+		labelWidth := float32(56)
+		if ep.Sequence != nil {
+			labelWidth = 120
+		}
+		ui.Text(c, ep.EpisodeLabel()).FontSize(11).FontWeight(700).Width(labelWidth).TextColor(color)
+		ui.Text(c, ep.EpisodeDescription()).FontSize(12).
 			TextColor(color).SingleLine()
 	})
 }

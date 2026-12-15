@@ -19,9 +19,10 @@ type Item struct {
 	ModTime time.Time `json:"modTime"`
 	// Series, Season and Episode come from the file name, as "Fog Harbour
 	// S02E05" has them; they are empty for a film.
-	Series  string `json:"series,omitempty"`
-	Season  int    `json:"season,omitempty"`
-	Episode int    `json:"episode,omitempty"`
+	Series   string    `json:"series,omitempty"`
+	Season   int       `json:"season,omitempty"`
+	Episode  int       `json:"episode,omitempty"`
+	Sequence *Sequence `json:"sequence,omitempty"`
 
 	// A video a plugin lists has no file of its own: Source is the plugin's
 	// id, RemoteID its id there, and Poster and Overview what it says of it.
@@ -36,8 +37,67 @@ type Item struct {
 	Live bool `json:"live,omitempty"`
 }
 
+type Sequence struct {
+	Key   string `json:"key"`
+	Unit  string `json:"unit"`
+	Part  string `json:"part,omitempty"`
+	Title string `json:"title,omitempty"`
+}
+
+func (it Item) SeriesIdentity() string {
+	if it.Sequence != nil {
+		return "sequence:" + it.Sequence.Key
+	}
+	return "series:" + it.Series
+}
+
+func EpisodeLess(first, second Item) bool {
+	if first.Season != second.Season {
+		return first.Season < second.Season
+	}
+	if first.Episode != second.Episode {
+		return first.Episode < second.Episode
+	}
+	if first.Sequence != nil && second.Sequence != nil {
+		return sequencePart(first.Sequence.Part) < sequencePart(second.Sequence.Part)
+	}
+	return false
+}
+
+func sequencePart(part string) int {
+	switch part {
+	case "上集", "上":
+		return 1
+	case "中集", "中":
+		return 2
+	case "下集", "下":
+		return 3
+	}
+	return 0
+}
+
+func (it Item) EpisodeDescription() string {
+	if it.Sequence != nil {
+		if it.Sequence.Title != "" {
+			return it.Sequence.Title
+		}
+		return it.EpisodeLabel()
+	}
+	return fmt.Sprintf("第 %d 集", it.Episode)
+}
+
 // EpisodeLabel is "S02E05", or "" for a film.
 func (it Item) EpisodeLabel() string {
+	if it.Sequence != nil {
+		label := fmt.Sprintf("第%d%s", it.Episode, it.Sequence.Unit)
+		if it.Season > 0 {
+			label = fmt.Sprintf("第%d季 · %s", it.Season, label)
+		}
+		if it.Sequence.Part != "" {
+			label += " · " + it.Sequence.Part
+		}
+		return label
+	}
 	if it.Season == 0 && it.Episode == 0 {
 		return ""
 	}

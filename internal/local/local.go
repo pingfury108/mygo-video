@@ -116,6 +116,7 @@ func (l *Library) Scan() int {
 		})
 	}
 
+	supplementLocalNames(items)
 	sort.Slice(items, func(i, j int) bool { return items[i].ModTime.After(items[j].ModTime) })
 	byID := make(map[string]media.Item, len(items))
 	for _, it := range items {
