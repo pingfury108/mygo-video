@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -34,18 +35,34 @@ func (a *app) posterBitmap(it media.Item) *ui.Bitmap {
 		a.posterUsed[it.Poster] = time.Now()
 		return b
 	}
-	if !a.posterBusy[it.Poster] {
+	if !a.posterBusy[it.Poster] && !time.Now().Before(a.posterRetry[it.Poster]) {
+		if a.posterSem == nil {
+			a.posterSem = make(chan struct{}, 4)
+		}
+		select {
+		case a.posterSem <- struct{}{}:
+		default:
+			return nil
+		}
 		a.posterBusy[it.Poster] = true
-		go a.loadPoster(it.Poster)
+		go a.loadPoster(it.Poster, a.posterSem)
 	}
 	return nil
 }
 
-func (a *app) loadPoster(raw string) {
+func (a *app) loadPoster(raw string, sem chan struct{}) {
+	data, err := readPoster(raw)
+	mygo.RunOnMain(func() {
+		<-sem
+		a.finishPoster(raw, data, err)
+	})
+}
+
+func readPoster(raw string) ([]byte, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, raw, nil)
 	if err != nil {
-		return
+		return nil, err
 	}
 	// Some picture hosts refuse a request that names no page, as Douban's
 	// answers 418 to one without its own site in the Referer.
@@ -55,55 +72,36 @@ func (a *app) loadPoster(raw string) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		mygo.RunOnMain(func() {
-			delete(a.posterBusy, raw)
-			a.invalidate()
-		})
-		return
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		mygo.RunOnMain(func() {
-			delete(a.posterBusy, raw)
-			a.invalidate()
-		})
-		return
+		return nil, fmt.Errorf("poster: HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+}
+
+func (a *app) finishPoster(raw string, data []byte, err error) {
+	delete(a.posterBusy, raw)
+	var bitmap *ui.Bitmap
+	if err == nil {
+		bitmap, err = ui.DecodeBitmap(data)
+	}
 	if err != nil {
-		mygo.RunOnMain(func() {
-			delete(a.posterBusy, raw)
-			a.invalidate()
-		})
-		return
-	}
-	mygo.RunOnMain(func() {
-		delete(a.posterBusy, raw)
-		if b, err := ui.DecodeBitmap(data); err == nil {
-			a.posters[raw] = b
-			a.posterUsed[raw] = time.Now()
-			a.evictPosters()
+		if a.posterRetry == nil {
+			a.posterRetry = map[string]time.Time{}
 		}
-		a.invalidate()
-	})
+		a.posterRetry[raw] = time.Now().Add(imageRetryDelay)
+	} else {
+		delete(a.posterRetry, raw)
+		a.posters[raw] = bitmap
+		a.posterUsed[raw] = time.Now()
+		a.evictPosters()
+	}
+	a.invalidate()
 }
 
 // evictPosters drops the posters not shown for the longest.
 func (a *app) evictPosters() {
-	for len(a.posters) > posterKeep {
-		oldest := ""
-		var at time.Time
-		for url := range a.posters {
-			used := a.posterUsed[url]
-			if oldest == "" || used.Before(at) {
-				oldest, at = url, used
-			}
-		}
-		if oldest == "" {
-			return
-		}
-		a.posters[oldest].ReleasePixels()
-		delete(a.posters, oldest)
-		delete(a.posterUsed, oldest)
-	}
+	evictBitmaps(a.posters, a.posterUsed, a.posterVisible, posterKeep)
 }

@@ -80,6 +80,7 @@ func sectionHead(c *ui.Context, title, sub string, tail func()) {
 
 // videoCard is a video in a row or a grid: its picture, name and facts.
 func (a *app) videoCard(c *ui.Context, it media.Item, width float32) {
+	c = c.Key(it.ID)
 	p := colors()
 	prog, _ := a.store.Progress(it.ID)
 	b := ui.ButtonBase(c).Radius(10).Padding(6).AlignItems(ui.Stretch).FocusRing(false).Label(it.Name)
@@ -142,22 +143,46 @@ func (a *app) thumb(c *ui.Context, it media.Item, prog media.Progress) {
 // gives it, and its first character in it.
 func (a *app) thumbArt(c *ui.Context, it media.Item, initialSize float32) {
 	p := colors()
-	if b := a.thumbnail(it); b != nil {
-		ui.Image(c, b).Fill().Fit(ui.Cover)
+	art := ui.Box(c.Key(it.ID)).Fill()
+	if !art.InViewMargin(200) {
 		return
 	}
-	if b := a.posterBitmap(it); b != nil {
-		ui.Image(c, b).Fill().Fit(ui.Cover)
-		return
+	if art.InView() {
+		if a.thumbVisible == nil {
+			a.thumbVisible = map[string]bool{}
+		}
+		if a.posterVisible == nil {
+			a.posterVisible = map[string]bool{}
+		}
+		a.thumbVisible[it.ID] = true
+		if it.Poster != "" {
+			a.posterVisible[it.Poster] = true
+		}
 	}
-	base := posterColor(it.ID)
-	wash := base.Mix(ui.RGBA(255, 255, 255, 0.5), 0.5)
-	ui.Box(c).Fill().RadialGradient(ui.RadialGradient{
-		Center: ui.Point{X: 0.76, Y: 0.12},
-		Stops:  []ui.GradientStop{{Color: wash, At: 0}, {Color: p.bg, At: 1}},
-	}).Center().Children(func() {
-		ui.Text(c, initial(it.Name)).FontSize(initialSize).FontWeight(700).
-			TextColor(ui.RGBA(255, 255, 255, 0.42))
+	art.Children(func() {
+		if b := a.thumbnail(it); b != nil {
+			ui.Image(c, b).Fill().Fit(ui.Cover)
+			return
+		}
+		if b := a.posterBitmap(it); b != nil {
+			ui.Image(c, b).Fill().Fit(ui.Cover)
+			return
+		}
+		if delay := time.Until(a.thumbRetry[it.ID]); delay > 0 {
+			c.After(delay)
+		}
+		if delay := time.Until(a.posterRetry[it.Poster]); delay > 0 {
+			c.After(delay)
+		}
+		base := posterColor(it.ID)
+		wash := base.Mix(ui.RGBA(255, 255, 255, 0.5), 0.5)
+		ui.Box(c).Fill().RadialGradient(ui.RadialGradient{
+			Center: ui.Point{X: 0.76, Y: 0.12},
+			Stops:  []ui.GradientStop{{Color: wash, At: 0}, {Color: p.bg, At: 1}},
+		}).Center().Children(func() {
+			ui.Text(c, initial(it.Name)).FontSize(initialSize).FontWeight(700).
+				TextColor(ui.RGBA(255, 255, 255, 0.42))
+		})
 	})
 }
 
@@ -188,7 +213,7 @@ func (a *app) cardRow(c *ui.Context, items []media.Item) {
 	const gap = float32(14)
 	cols := gridColumns(c, 32, gap, 190)
 	w, _ := c.Size()
-	avail := w - 232 - 64
+	avail := max(120, w-232-64)
 	cardW := (avail - gap*float32(cols-1)) / float32(cols)
 	if cardW < 120 {
 		cardW = 120
@@ -205,9 +230,21 @@ func (a *app) cardRow(c *ui.Context, items []media.Item) {
 		})
 		return
 	}
-	ui.ScrollHorizontal(c).Height(height).Gap(gap).Children(func() {
-		for _, it := range items {
-			a.videoCard(c, it, cardW)
+	row := ui.ScrollHorizontal(c).Height(height).Gap(gap)
+	scroll := ui.Local(row, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	row.TrackScroll(scroll).Children(func() {
+		step := cardW + gap
+		scroll.X = min(scroll.X, max(0, float32(len(items))*step-gap-avail))
+		first := min(len(items), max(0, int(scroll.X/step)-2))
+		last := min(len(items), int((scroll.X+avail)/step)+4)
+		if first > 0 {
+			ui.Box(c).Width(float32(first)*step - gap).Shrink(0)
+		}
+		for index := first; index < last; index++ {
+			a.videoCard(c, items[index], cardW)
+		}
+		if last < len(items) {
+			ui.Box(c).Width(float32(len(items)-last)*step - gap).Shrink(0)
 		}
 	})
 }

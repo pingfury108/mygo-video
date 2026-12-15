@@ -49,13 +49,7 @@ func (a *app) libraryPage(c *ui.Context) {
 		return
 	}
 
-	ui.Scroll(c).Grow(1).TrackScroll(&a.libraryScroll).Children(func() {
-		ui.Column(c).Padding(8, 32, 36, 32).Children(func() {
-			a.gridRows(c, len(items), 32, 14, 190, func(i int) {
-				a.videoCard(c, items[i], 0)
-			})
-		})
-	})
+	a.videoGrid(c, items, &a.libraryGrid, 32)
 }
 
 // searchPage finds videos by name, series or episode.
@@ -106,11 +100,7 @@ func (a *app) searchPage(c *ui.Context) {
 			})
 		default:
 			ui.Text(c, "找到 "+strconv.Itoa(len(results))+" 个").FontSize(11).TextColor(p.faint)
-			ui.Scroll(c).Grow(1).TrackScroll(&a.searchScroll).Children(func() {
-				a.gridRows(c, len(results), 32, 14, 190, func(i int) {
-					a.videoCard(c, results[i], 0)
-				})
-			})
+			a.videoGrid(c, results, &a.searchGrid, 0)
 		}
 	})
 }

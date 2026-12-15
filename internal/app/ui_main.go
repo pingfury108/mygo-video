@@ -12,6 +12,9 @@ import (
 // view builds the window: a sidebar, the page open, and the player over
 // everything.
 func (a *app) view(c *ui.Context) {
+	a.beginImageFrame()
+	defer a.evictThumbs()
+	defer a.evictPosters()
 	a.applyTheme(c)
 	if isPhone() {
 		a.mobileView(c)

@@ -247,6 +247,18 @@ func (a *app) pluginGrid(c *ui.Context, items []media.Item) {
 	})
 }
 
+func (a *app) videoGrid(c *ui.Context, items []media.Item, state *ui.GridState, inset float32) {
+	gap := c.Theme().Space(2)
+	const gutter = float32(32)
+	cols := gridColumns(c, gutter, gap, 190)
+	width, _ := c.Size()
+	cardWidth := max(120, (width-232-gutter*2-gap*float32(cols-1))/float32(cols))
+	state.Key = func(index int) any { return items[index].ID }
+	ui.GridView(c, state, len(items), 190, cardWidth*9/16+66, func(index int) {
+		a.videoCard(c, items[index], 0)
+	}).Grow(1).Gap(gap).Padding(8, inset, 36, inset)
+}
+
 // pluginTabChip is one of a plugin's pages: its home, or its library.
 func (a *app) pluginTabChip(c *ui.Context, key, label string) {
 	p := colors()

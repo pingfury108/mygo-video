@@ -576,13 +576,7 @@ func (a *app) webdavAllView(c *ui.Context) {
 		}
 		return
 	}
-	ui.Scroll(c).Grow(1).TrackScroll(&a.webdavAllScroll).Children(func() {
-		ui.Column(c).Padding(8, 32, 36, 32).Children(func() {
-			a.gridRows(c, n, 32, 14, 190, func(i int) {
-				a.videoCard(c, a.webdavAllItems[i], 0)
-			})
-		})
-	})
+	a.videoGrid(c, a.webdavAllItems, &a.webdavAllGrid, 32)
 }
 
 // scanWebDAVAll lists every folder below the one showing, keeping the

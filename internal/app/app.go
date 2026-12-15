@@ -68,10 +68,12 @@ type app struct {
 
 	// thumbs are the frames taken of the videos showing, by item, and the
 	// ones loading or loaded. Main thread only.
-	thumbDir  string
-	thumbs    map[string]*ui.Bitmap
-	thumbBusy map[string]bool
-	thumbUsed map[string]time.Time
+	thumbDir     string
+	thumbs       map[string]*ui.Bitmap
+	thumbBusy    map[string]bool
+	thumbUsed    map[string]time.Time
+	thumbVisible map[string]bool
+	thumbRetry   map[string]time.Time
 
 	// ffmpeg is the program the app uses, wherever it is: the listener's
 	// choice, the app's own resources, or the PATH.
@@ -82,9 +84,12 @@ type app struct {
 	thumbSem chan struct{}
 
 	// posters are the pictures plugins give for their videos, by URL.
-	posters    map[string]*ui.Bitmap
-	posterBusy map[string]bool
-	posterUsed map[string]time.Time
+	posters       map[string]*ui.Bitmap
+	posterBusy    map[string]bool
+	posterUsed    map[string]time.Time
+	posterVisible map[string]bool
+	posterRetry   map[string]time.Time
+	posterSem     chan struct{}
 
 	route   page
 	current media.Item
@@ -278,8 +283,9 @@ type app struct {
 
 	searchBox       ui.Handle
 	homeScroll      ui.ScrollState
-	libraryScroll   ui.ScrollState
-	searchScroll    ui.ScrollState
+	libraryGrid     ui.GridState
+	searchGrid      ui.GridState
+	webdavAllGrid   ui.GridState
 	webdavAllScroll ui.ScrollState
 	detailScroll    ui.ScrollState
 	settingsScroll  ui.ScrollState
